@@ -1,37 +1,28 @@
 'use strict';
-const CACHE = 'amino-drug-stock-v6';
+const CACHE = 'amino-drug-stock-v7';
 const FILES = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './views.js',
-  './guide.js',
   './database.js',
   './inventory.js',
   './reports.js',
-  './barcode.js',
+  './guide.js',
+  './sync.js',
   './manifest.json',
   './icon-192.png',
-  './icon-512.png'
-];
-
-// ملفات اختيارية: لو غير موجودة لا يفشل التثبيت
-const OPTIONAL = [
+  './icon-512.png',
   './ameen.png',
-  './html5-qrcode.min.js'
+  'barcode.js',
+  'html5-qrcode.min.js',
+  'mobile.css',
+  'mobile.js'
 ];
 
 self.addEventListener('install', function (e) {
-  e.waitUntil(
-    caches.open(CACHE).then(function (c) {
-      return c.addAll(FILES).then(function () {
-        return Promise.all(OPTIONAL.map(function (f) {
-          return c.add(f).catch(function () { /* تجاهل */ });
-        }));
-      });
-    })
-  );
+  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }));
   self.skipWaiting();
 });
 
@@ -45,11 +36,18 @@ self.addEventListener('activate', function (e) {
 
 self.addEventListener('fetch', function (e) {
   if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  const same = url.origin === self.location.origin;
+  const lib = url.hostname === 'www.gstatic.com' && url.pathname.indexOf('/firebasejs/') === 0;
+  // لا نتدخل في طلبات Firebase / Firestore / Auth، ونخزّن مكتباتها فقط
+  if (!same && !lib) return;
+
   e.respondWith(
     caches.match(e.request).then(function (hit) {
       if (hit) return hit;
       return fetch(e.request).then(function (res) {
-        if (res && res.status === 200 && res.type === 'basic') {
+        const ok = res && (res.status === 200 || res.type === 'opaque') && (res.type === 'basic' || lib);
+        if (ok) {
           const copy = res.clone();
           caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
         }
