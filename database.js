@@ -13,6 +13,9 @@ const DB = (function () {
     demoLoaded: false
   };
   let dbPromise = null;
+  let onChangeFn = null;
+
+  function setOnChange(f) { onChangeFn = f; }
 
   function open() {
     if (dbPromise) return dbPromise;
@@ -69,14 +72,52 @@ const DB = (function () {
     });
   }
 
-  function tx(names, mode, fn) {
+  /* يلتقط كل كتابة (إضافة/تعديل/حذف/مسح) ليرسلها نظام المزامنة بعد نجاح العملية */
+  function track(name, store, log) {
+    return new Proxy(store, {
+      get: function (target, prop) {
+        if (prop === 'add' || prop === 'put') {
+          return function (v) {
+            log.push({ op: 'put', store: name, value: JSON.parse(JSON.stringify(v)) });
+            return target[prop](v);
+          };
+        }
+        if (prop === 'delete') {
+          return function (k) {
+            log.push({ op: 'del', store: name, key: k });
+            return target.delete(k);
+          };
+        }
+        if (prop === 'clear') {
+          return function () {
+            log.push({ op: 'clear', store: name });
+            return target.clear();
+          };
+        }
+        const val = target[prop];
+        return typeof val === 'function' ? val.bind(target) : val;
+      }
+    });
+  }
+
+  function tx(names, mode, fn, opts) {
+    opts = opts || {};
     return open().then(function (db) {
       return new Promise(function (resolve, reject) {
         const t = db.transaction(names, mode);
         const s = {};
-        names.forEach(function (n) { s[n] = t.objectStore(n); });
+        const log = [];
+        names.forEach(function (n) {
+          const st = t.objectStore(n);
+          s[n] = (mode === 'readwrite' && !opts.silent) ? track(n, st, log) : st;
+        });
         let result;
-        t.oncomplete = function () { resolve(result); };
+        t.oncomplete = function () {
+          if (log.length && onChangeFn) {
+            try { onChangeFn(log); } catch (e) { console.error(e); }
+          }
+          resolve(result);
+        };
         t.onerror = function () { reject(t.error); };
         t.onabort = function () { reject(t.error || new Error('تم إلغاء العملية')); };
         Promise.resolve().then(function () { return fn(s); })
@@ -124,6 +165,10 @@ const DB = (function () {
   }
 
   async function nextSeq(settingsStore, name) {
+    /* رمز المنتج: رقم فريد مبني على الوقت حتى لا يتكرر بين الأجهزة */
+    if (name === 'product') {
+      return Date.now() * 10 + Math.floor(Math.random() * 10);
+    }
     const key = 'seq_' + name;
     const row = await req(settingsStore.get(key));
     const n = (row ? row.value : 0) + 1;
@@ -166,12 +211,12 @@ const DB = (function () {
     });
   }
 
-  function clearAll() {
+  function clearAll(opts) {
     return tx(STORES, 'readwrite', async function (s) {
       for (let i = 0; i < STORES.length; i++) {
         await req(s[STORES[i]].clear());
       }
-    });
+    }, opts);
   }
 
   function requestPersist() {
@@ -189,6 +234,7 @@ const DB = (function () {
     getSettings: getSettings, setSettings: setSettings,
     nextSeq: nextSeq,
     exportAll: exportAll, replaceAll: replaceAll, mergeAll: mergeAll,
-    clearAll: clearAll, requestPersist: requestPersist
+    clearAll: clearAll, requestPersist: requestPersist,
+    setOnChange: setOnChange
   };
-})(); 
+})();
