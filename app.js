@@ -1351,7 +1351,8 @@ td.neg{color:var(--red)}
         'reports.js',
         'views.js',
         'guide.js',
-        'barcode.js'
+        'barcode.js',
+        'mobile.js',
       ]) {
         await loadScript(f);
       }
