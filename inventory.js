@@ -1,6 +1,14 @@
 'use strict';
 const INV = (function () {
   const R = DB.req;
+
+  /* من ينفّذ العملية الآن (من جلسة الصيدلي) */
+  function actor() {
+    const w = window.STAFF && STAFF.actor();
+    if (!w) throw new Error('سجّل الدخول أولاً');
+    return w;
+  }
+
   const TYPES = {
     in: { label: 'وارد', kind: 'in' },
     out: { label: 'صادر', kind: 'out' },
@@ -107,19 +115,21 @@ const INV = (function () {
   }
 
   async function createProductIn(s, data, extra) {
+    const who = actor();
     const n = await DB.nextSeq(s.settings, 'product');
     const now = new Date().toISOString();
-    const p = Object.assign({}, data, { id: 'P' + String(n).padStart(5, '0'), archived: false, createdAt: now, updatedAt: now }, extra || {});
+    const p = Object.assign({}, data, { id: 'P' + String(n).padStart(5, '0'), archived: false, createdAt: now, updatedAt: now, createdBy: who.by }, extra || {});
     await R(s.products.add(p));
     return p;
   }
 
   function saveProduct(data, id) {
     return DB.tx(['products', 'settings'], 'readwrite', async function (s) {
+      const who = actor();
       if (id) {
         const old = await R(s.products.get(id));
         if (!old) throw new Error('المنتج غير موجود');
-        const p = Object.assign({}, old, data, { id: id, updatedAt: new Date().toISOString() });
+        const p = Object.assign({}, old, data, { id: id, updatedAt: new Date().toISOString(), updatedBy: who.by });
         await R(s.products.put(p));
         return p;
       }
@@ -128,10 +138,12 @@ const INV = (function () {
   }
   function archiveProduct(id, flag) {
     return DB.tx(['products'], 'readwrite', async function (s) {
+      const who = actor();
       const p = await R(s.products.get(id));
       if (!p) throw new Error('المنتج غير موجود');
       p.archived = !!flag;
       p.updatedAt = new Date().toISOString();
+      p.updatedBy = who.by;
       await R(s.products.put(p));
     });
   }
@@ -155,6 +167,7 @@ const INV = (function () {
   async function applyMovement(s, st, inp) {
     const T = TYPES[inp.type];
     if (!T) throw new Error('نوع الحركة غير معروف');
+    const who = actor();
     if (!inp.productId) throw new Error('اختر المنتج');
     const product = await R(s.products.get(inp.productId));
     if (!product) throw new Error('اختر المنتج');
@@ -195,7 +208,8 @@ const INV = (function () {
     batch.updatedAt = now;
     await R(s.batches.put(batch));
     const mv = {
-      id: inp.id || DB.uid('M'), date: now, productId: product.id, productName: product.name,
+      id: inp.id || DB.uid('M'), date: now, by: who.by, byId: who.byId,
+      productId: product.id, productName: product.name,
       batchId: batch.id, lot: batch.lot, expiry: batch.expiry, type: inp.type,
       delta: next - prev, qty: Math.abs(next - prev), prevQty: prev, newQty: next,
       ref: String(inp.ref || '').trim(), notes: String(inp.notes || '').trim()
@@ -257,6 +271,7 @@ const INV = (function () {
 
   function startStocktake(productIds, note) {
     return DB.tx(['products', 'batches', 'stocktakes'], 'readwrite', async function (s) {
+      const who = actor();
       const prods = await R(s.products.getAll());
       const bs = await R(s.batches.getAll());
       const set = productIds && productIds.length ? new Set(productIds) : null;
@@ -270,7 +285,7 @@ const INV = (function () {
         return { batchId: b.id, productId: p.id, productName: p.name, strength: p.strength || '', lot: b.lot || '', expiry: b.expiry, expected: b.quantity, counted: null };
       }).sort(function (a, b) { return a.productName.localeCompare(b.productName, 'ar'); });
       if (!items.length) throw new Error('لا توجد دفعات متوفرة للجرد في هذا النطاق');
-      const st = { id: DB.uid('S'), date: new Date().toISOString(), scope: set ? 'selected' : 'all', status: 'open', note: String(note || '').trim(), items: items, result: null };
+      const st = { id: DB.uid('S'), date: new Date().toISOString(), by: who.by, scope: set ? 'selected' : 'all', status: 'open', note: String(note || '').trim(), items: items, result: null };
       await R(s.stocktakes.add(st));
       return st;
     });
@@ -301,6 +316,7 @@ const INV = (function () {
   }
   function confirmStocktake(stId) {
     return DB.tx(['products', 'batches', 'movements', 'settings', 'stocktakes'], 'readwrite', async function (s) {
+      const who = actor();
       const st = await R(s.stocktakes.get(stId));
       if (!st || st.status !== 'open') throw new Error('الجرد غير مفتوح');
       const set = await settingsIn(s.settings);
@@ -320,6 +336,7 @@ const INV = (function () {
       }
       st.status = 'done';
       st.confirmedAt = new Date().toISOString();
+      st.confirmedBy = who.by;
       st.result = rows;
       await R(s.stocktakes.put(st));
       return st;
@@ -327,9 +344,11 @@ const INV = (function () {
   }
   function cancelStocktake(stId) {
     return DB.tx(['stocktakes'], 'readwrite', async function (s) {
+      const who = actor();
       const st = await R(s.stocktakes.get(stId));
       if (!st || st.status !== 'open') throw new Error('الجرد غير مفتوح');
       st.status = 'cancelled';
+      st.cancelledBy = who.by;
       await R(s.stocktakes.put(st));
     });
   }
