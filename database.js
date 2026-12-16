@@ -1,7 +1,7 @@
 'use strict';
 const DB = (function () {
   const NAME = 'AminoCureDrugStock';
-  const VERSION = 1;
+  const VERSION = 2;
   const STORES = ['products', 'batches', 'movements', 'stocktakes', 'settings'];
   const DEFAULT_SETTINGS = {
     warn1: 30,
@@ -49,6 +49,12 @@ const DB = (function () {
         }
         if (!db.objectStoreNames.contains('settings')) {
           db.createObjectStore('settings', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('staff')) {
+          db.createObjectStore('staff', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('shifts')) {
+          db.createObjectStore('shifts', { keyPath: 'id' });
         }
       };
       r.onsuccess = function () {
