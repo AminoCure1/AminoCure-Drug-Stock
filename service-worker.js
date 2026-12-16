@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'amino-drug-stock-v8';
+const CACHE = 'amino-drug-stock-v10';
 const FILES = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const FILES = [
   './reports.js',
   './guide.js',
   './sync.js',
+  './staff.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
